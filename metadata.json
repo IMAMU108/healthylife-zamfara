@@ -1,0 +1,8 @@
+{
+  "name": "Remix HealthyLife Zamfara",
+  "description": "A digital healthcare platform providing medical service access, health monitoring, and wellness resources for the people of Zamfara.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
