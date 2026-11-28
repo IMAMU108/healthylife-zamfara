@@ -2,8 +2,9 @@
 
 **Live App:** [https://healthylife-zamfara.vercel.app](https://healthylife-zamfara.vercel.app)
 
-A bilingual (**English & Hausa**) public health education, cognitive wellness, and family care platform built for communities across Zamfara State and Northern Nigeria. Designed with a zero-login-barrier experience and an offline-first fallback architecture so families, elders, and health seekers can access guidance even on low-bandwidth connections.
-
+<p align="justify">
+  <strong>HealthyLife Zamfara</strong> is a bilingual (English & Hausa), AI-powered digital health and wellness platform serving communities across Zamfara State and Northern Nigeria. It combines intelligent health assistance, health education, hospital directories, emergency support, first aid, medicine information, BMI tracking, cognitive wellness through <strong>TUNANI</strong>, and family care through <strong>ZUMUNCI</strong>. With Light and Dark modes, offline accessibility, and zero-login access, it makes essential health resources accessible to everyone.
+</p>
 ---
 
 ## Core Modules
