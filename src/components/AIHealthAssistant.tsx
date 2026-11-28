@@ -237,36 +237,43 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
     };
 
     const updatedMessages = [...messages, userMessage];
+    const targetSessionId = activeSession?.id || activeSessionId || `session-${Date.now()}`;
+    let newSessions: AIChatSession[] = sessions;
 
-    // Update active session in local state & storage
-    const currentSessions = getStoredChatSessions();
-    const activeIdx = currentSessions.findIndex(s => s.id === activeSessionId);
-    let newSessions: AIChatSession[];
-
-    if (activeIdx >= 0) {
-      newSessions = [...currentSessions];
-      const isFirst = newSessions[activeIdx].messages.length === 0;
-      newSessions[activeIdx] = {
-        ...newSessions[activeIdx],
-        title: isFirst ? (textToSend.length > 35 ? `${textToSend.substring(0, 35)}...` : textToSend) : newSessions[activeIdx].title,
-        messages: updatedMessages
-      };
-    } else {
-      const newSess: AIChatSession = {
-        id: activeSessionId || `session-${Date.now()}`,
-        title: textToSend.length > 35 ? `${textToSend.substring(0, 35)}...` : textToSend,
-        timestamp: new Date().toISOString(),
-        messages: updatedMessages
-      };
-      newSessions = [newSess, ...currentSessions];
-    }
-
-    setSessions(newSessions);
-    saveChatSessions(newSessions);
     setInputPrompt('');
     setIsLoading(true);
 
     try {
+      // Update active session in local state & storage
+      const currentSessions = getStoredChatSessions();
+      const activeIdx = currentSessions.findIndex(s => s.id === targetSessionId);
+
+      if (activeIdx >= 0) {
+        newSessions = [...currentSessions];
+        const isFirst = newSessions[activeIdx].messages.length === 0;
+        newSessions[activeIdx] = {
+          ...newSessions[activeIdx],
+          title: isFirst ? (textToSend.length > 35 ? `${textToSend.substring(0, 35)}...` : textToSend) : newSessions[activeIdx].title,
+          messages: updatedMessages
+        };
+      } else {
+        const newSess: AIChatSession = {
+          id: targetSessionId,
+          title: textToSend.length > 35 ? `${textToSend.substring(0, 35)}...` : textToSend,
+          timestamp: new Date().toISOString(),
+          messages: updatedMessages
+        };
+        newSessions = [newSess, ...currentSessions];
+      }
+
+      if (activeSessionId !== targetSessionId) {
+        setActiveIdState(targetSessionId);
+        setActiveSessionId(targetSessionId);
+      }
+
+      setSessions(newSessions);
+      saveChatSessions(newSessions);
+
       const response = await sendAIHealthQuery(
         textToSend,
         updatedMessages,
@@ -287,25 +294,33 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
       };
 
       const finalMessages = [...updatedMessages, assistantMessage];
-      const finalSessions = newSessions.map(s => s.id === activeSessionId ? { ...s, messages: finalMessages } : s);
+      const finalSessions = newSessions.map(s => s.id === targetSessionId ? { ...s, messages: finalMessages } : s);
       shouldAutoScrollRef.current = true;
       setSessions(finalSessions);
       saveChatSessions(finalSessions);
     } catch (err: any) {
       console.error('Error generating AI response:', err);
+      const offlineFallback = await sendAIHealthQuery(textToSend, updatedMessages, lang, 'local').catch(() => null);
       const errorMessage: AIMessage = {
         id: `msg-${Date.now() + 1}`,
         role: 'assistant',
-        content: lang === 'ha'
-          ? "An samu matsala wajen samun amsa daga AI. Da fatan za a sake gwadawa ko duba asibiti mafi kusa idan akwai gaggawa."
-          : "An unexpected network error occurred while communicating with the AI service. Please try again, or consult your nearest healthcare facility for medical guidance.",
+        content:
+          offlineFallback?.reply ||
+          (lang === 'ha'
+            ? "An samu matsala wajen samun amsa daga AI. Da fatan za a sake gwadawa ko duba asibiti mafi kusa idan akwai gaggawa.\n\nThis information is for education only and is not a substitute for professional medical care."
+            : "An unexpected network error occurred while communicating with the AI service. Please try again, or consult your nearest healthcare facility for medical guidance.\n\nThis information is for education only and is not a substitute for professional medical care."),
         timestamp: new Date().toISOString(),
-        provider: 'System Notice',
+        suggestions: offlineFallback?.suggestions,
+        provider: offlineFallback?.providerName || 'Offline Knowledge Base',
         providerId: 'local',
+        model: offlineFallback?.model || 'zamfara-offline-v4',
         isLive: false
       };
       const finalMessages = [...updatedMessages, errorMessage];
-      const finalSessions = newSessions.map(s => s.id === activeSessionId ? { ...s, messages: finalMessages } : s);
+      const baseSessions = newSessions.some(s => s.id === targetSessionId)
+        ? newSessions
+        : [{ id: targetSessionId, title: textToSend.slice(0, 35), timestamp: new Date().toISOString(), messages: updatedMessages }, ...newSessions];
+      const finalSessions = baseSessions.map(s => s.id === targetSessionId ? { ...s, messages: finalMessages } : s);
       shouldAutoScrollRef.current = true;
       setSessions(finalSessions);
       saveChatSessions(finalSessions);

@@ -43,11 +43,87 @@ const STORAGE_PREFERRED_PROVIDER_KEY = 'hlz_ai_preferred_provider';
 
 const localProvider = new LocalHealthProvider();
 
+function isOffTopicNonHealthQuery(prompt: string): boolean {
+  const p = prompt.toLowerCase();
+
+  const healthKeywords = [
+    'health', 'medical', 'medicine', 'medication', 'drug', 'pill', 'tablet', 'clinic', 'hospital',
+    'doctor', 'nurse', 'midwife', 'symptom', 'pain', 'ache', 'fever', 'malaria', 'mosquito',
+    'typhoid', 'cholera', 'meningitis', 'diarrhea', 'vomit', 'cough', 'cold', 'flu', 'asthma',
+    'blood', 'pressure', 'hypertension', 'diabetes', 'sugar', 'insulin', 'heart', 'kidney', 'liver',
+    'pregnant', 'pregnancy', 'maternal', 'antenatal', 'postpartum', 'breastfeed', 'baby', 'infant',
+    'child', 'vaccine', 'immunization', 'nutrition', 'diet', 'vitamin', 'iron', 'anemia', 'moringa',
+    'zogale', 'gero', 'dawa', 'wake', 'gyada', 'first aid', 'snake', 'bite', 'burn', 'bleeding',
+    'wound', 'choking', 'emergency', '112', 'fmc', 'gusau', 'zamfara', 'mental', 'stress', 'anxiety',
+    'depression', 'sleep', 'memory', 'brain', 'wellness', 'bmi', 'weight', 'exercise', 'hygiene',
+    'water', 'sanitation', 'headache', 'infection', 'rash', 'skin', 'eye', 'ear', 'tooth', 'dental',
+    'ulcer', 'stomach', 'cancer', 'sickle', 'hiv', 'tb', 'tuberculosis', 'hepatitis', 'tunani', 'zumunci',
+    'lafiya', 'cuta', 'cututtuka', 'magani', 'asibiti', 'likita', 'zazzabi', 'ciwo', 'juna biyu',
+    'haihuwa', 'awo', 'abinci', 'gaggawa', 'rigakafi', 'sauro', 'maciji', 'cizo', 'shawara'
+  ];
+
+  if (healthKeywords.some((kw) => p.includes(kw))) {
+    return false;
+  }
+
+  const offTopicPatterns = [
+    /\b(cyber\s?security|computer science|programming|software engineering|coding|javascript|typescript|python|java|c\+\+|html|css|sql|database|algorithm|data structure|react|node\.js|api key|github|linux|docker|kubernetes)\b/i,
+    /\b(hacking|hacker|malware|ransomware|phishing|ddos|firewall|encryption|penetration test|pentest|vulnerability|exploit)\b/i,
+    /\b(bitcoin|crypto|cryptocurrency|ethereum|blockchain|forex|stock market|trading)\b/i,
+    /\b(football|soccer|premier league|champions league|basketball|movie|movies|cinema|netflix|celebrity|music album|video game|playstation|xbox)\b/i,
+    /\b(election|politics|president|parliament|homework|calculus|algebra|physics equation)\b/i
+  ];
+
+  return offTopicPatterns.some((regex) => regex.test(p));
+}
+
+function getBilingualOffTopicRefusal(language: string): AIResponse {
+  if (language === 'ha') {
+    return {
+      reply: `## 🩺 Iyakar Aikin HealthyLife AI
+
+Yi hakuri, **HealthyLife AI** an tsara shi ne musamman don taimaka wa al'ummar Jihar Zamfara kan **ilimin kiwon lafiya, rigakafin cututtuka, abinci mai gina jiki, kula da mata da yara, taimakon gaggawa, da bayanan asibitoci**. Ba zan iya amsa tambayoyin da ba su da alaka da lafiya ba (kamar kwamfuta, tsaron yanar gizo, siyasa, ko nishadi).
+
+💡 **Da fatan za a tambaye ni wani abu game da lafiya** — misali zazzabin cizon sauro, abinci mai kara jini, ko asibitocin Zamfara.
+
+This information is for education only and is not a substitute for professional medical care.`,
+      suggestions: [
+        "Yaya zan kiyaye kaina daga zazzabin cizon sauro a Zamfara?",
+        "Wadanne abincin gida ne ke taimakawa wajen kara lafiya?",
+        "A ina ne asibitocin gwamnati suke a Jihar Zamfara?"
+      ],
+      provider: 'local',
+      providerName: 'Offline Knowledge Base',
+      model: 'zamfara-offline-v4',
+      isLive: false
+    };
+  }
+
+  return {
+    reply: `## 🩺 Health & Wellness Scope Notice
+
+I appreciate your question, but **HealthyLife AI** is dedicated strictly to **public health education, disease prevention, nutrition, maternal and child care, mental wellness, first aid, and healthcare guidance in Zamfara State**. I cannot assist with non-health topics such as computer science, cybersecurity, coding, or entertainment.
+
+💡 **Feel free to ask any health or wellness question** — for example about malaria prevention, high blood pressure, maternal care, or locating a clinic in Zamfara.
+
+This information is for education only and is not a substitute for professional medical care.`,
+    suggestions: [
+      "How do I prevent malaria during the rainy season in Zamfara?",
+      "What local Northern Nigerian foods support heart health?",
+      "Where are certified General Hospitals located in Zamfara State?"
+    ],
+    provider: 'local',
+    providerName: 'Offline Knowledge Base',
+    model: 'zamfara-offline-v4',
+    isLive: false
+  };
+}
+
 /**
  * Check if the server-side AI proxy is operational and report active configured models
  */
 export async function checkServerAIStatus(): Promise<AIStatus> {
-  const endpoints = ['/api/ai/status', '/.netlify/functions/ai-chat'];
+  const endpoints = ['/api/ai/status', '/api/ai/chat', '/.netlify/functions/ai-chat'];
 
   for (const endpoint of endpoints) {
     try {
@@ -58,15 +134,18 @@ export async function checkServerAIStatus(): Promise<AIStatus> {
       });
 
       if (res.ok) {
-        const data = await res.json();
-        return {
-          metaConfigured: Boolean(data.metaConfigured),
-          geminiConfigured: Boolean(data.geminiConfigured),
-          activePrimaryProvider: data.activePrimaryProvider || 'Meta AI (Meta Llama)',
-          defaultModel: data.defaultModel || 'meta-llama/Llama-3.3-70B-Instruct',
-          isServerReachable: true,
-          version: data.version || '4.0.0-meta-ai'
-        };
+        const rawText = await res.text();
+        const data = JSON.parse(rawText);
+        if (data && typeof data === 'object' && ('ok' in data || 'geminiConfigured' in data || 'metaConfigured' in data)) {
+          return {
+            metaConfigured: Boolean(data.metaConfigured),
+            geminiConfigured: Boolean(data.geminiConfigured || data.hasGeminiKey),
+            activePrimaryProvider: data.activePrimaryProvider || 'Google Gemini',
+            defaultModel: data.defaultModel || 'gemini-2.5-flash',
+            isServerReachable: true,
+            version: data.version || '4.2.0-vercel-native'
+          };
+        }
       }
     } catch {
       // Continue checking next endpoint
@@ -87,7 +166,7 @@ export async function checkServerAIStatus(): Promise<AIStatus> {
  * Secure Health Query Dispatcher:
  * Queries are proxied strictly through server-side endpoints (/api/ai/chat or Netlify Functions).
  * Secrets never touch the client browser.
- * In case of complete network outage or unconfigured keys, gracefully serves grounded public health clinical guidance.
+ * In case of complete network outage, HTML error responses, or unconfigured keys, gracefully serves grounded public health clinical guidance or off-topic scope notice.
  */
 export async function sendAIHealthQuery(
   prompt: string,
@@ -101,31 +180,43 @@ export async function sendAIHealthQuery(
       reply: language === 'ha' ? 'Da fatan za a rubuta tambayarku ta lafiya.' : 'Please enter your health question.',
       suggestions: getFallbackSuggestions('', language),
       provider: 'local',
-      providerName: 'Offline Public Health Base',
+      providerName: 'Offline Knowledge Base',
       model: 'zamfara-offline-v4',
       isLive: false
     };
   }
 
-  // 1. Attempt Secure Server-Side Proxy (Express or Netlify Serverless Function)
-  if (providerPreference !== 'local') {
-    try {
-      const serverResponse = await callServerAIAssistant(cleanPrompt, history, language, providerPreference);
-      if (serverResponse) {
-        return serverResponse;
+  try {
+    // 1. Attempt Secure Server-Side Proxy (Vercel Native Function / Express / Netlify)
+    if (providerPreference !== 'local') {
+      try {
+        const serverResponse = await callServerAIAssistant(cleanPrompt, history, language, providerPreference);
+        if (serverResponse) {
+          return serverResponse;
+        }
+      } catch (err: any) {
+        console.warn('Server-side AI route not reachable, switching to grounded clinical fallback:', err?.message || err);
       }
-    } catch (err: any) {
-      console.warn('Server-side AI route not reachable, switching to grounded clinical fallback:', err?.message || err);
     }
-  }
 
-  // 2. Grounded Local Knowledge Engine (100% Offline, Zero Key Required, Continuous Uptime)
-  const localRes = await localProvider.generateResponse(cleanPrompt, history, language);
-  return localRes;
+    // 2. Scope Check + Grounded Local Knowledge Engine (100% Offline, Zero Key Required)
+    if (isOffTopicNonHealthQuery(cleanPrompt)) {
+      return getBilingualOffTopicRefusal(language);
+    }
+
+    const localRes = await localProvider.generateResponse(cleanPrompt, history, language);
+    return localRes;
+  } catch (err: any) {
+    console.error('Unexpected error in sendAIHealthQuery, serving safe offline fallback:', err?.message || err);
+    if (isOffTopicNonHealthQuery(cleanPrompt)) {
+      return getBilingualOffTopicRefusal(language);
+    }
+    return await localProvider.generateResponse(cleanPrompt, history, language);
+  }
 }
 
 /**
- * Helper to call server `/api/ai/chat` endpoint with automatic Netlify function fallback
+ * Helper to call server `/api/ai/chat` endpoint with clean JSON validation and Netlify fallback
  */
 async function callServerAIAssistant(
   prompt: string,
@@ -152,22 +243,48 @@ async function callServerAIAssistant(
         signal: AbortSignal.timeout(45000)
       });
 
+      const rawText = await res.text().catch(() => '');
+
       if (res.ok) {
-        const data = await res.json();
-        if (data && data.reply) {
+        let data: any = null;
+        try {
+          data = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          console.error(`[AI Client Error] ${endpoint} returned non-JSON payload (possibly HTML):`, rawText.slice(0, 200));
+          return null;
+        }
+
+        if (data && typeof data.reply === 'string' && data.reply.trim().length > 0) {
           const parsed = parseAIOutput(data.reply, prompt, language);
+          const resolvedProvider: 'meta' | 'gemini' | 'local' =
+            data.provider === 'gemini' || data.provider === 'meta' || data.provider === 'local'
+              ? data.provider
+              : 'gemini';
+          const isLive =
+            data.source === 'offline' || resolvedProvider === 'local'
+              ? false
+              : data.isLive !== false;
+
           return {
             reply: parsed.reply,
-            suggestions: data.suggestions && data.suggestions.length > 0 ? data.suggestions.slice(0, 3) : parsed.suggestions,
-            provider: data.provider || 'meta',
-            providerName: data.providerName || (data.provider === 'gemini' ? 'Google Gemini' : data.provider === 'local' ? 'Offline Knowledge Base' : 'Meta AI (Meta Llama)'),
-            model: data.model || 'meta-llama/Llama-3.3-70B-Instruct',
-            isLive: data.isLive !== false
+            suggestions:
+              Array.isArray(data.suggestions) && data.suggestions.length > 0
+                ? data.suggestions.slice(0, 3)
+                : parsed.suggestions,
+            provider: resolvedProvider,
+            providerName:
+              data.providerName ||
+              (resolvedProvider === 'gemini'
+                ? 'Google Gemini'
+                : resolvedProvider === 'local'
+                ? 'Offline Knowledge Base'
+                : 'Meta AI (Meta Llama)'),
+            model: data.model || (resolvedProvider === 'local' ? 'zamfara-offline-v4' : 'gemini-2.5-flash'),
+            isLive
           };
         }
       } else if (endpoint === '/api/ai/chat') {
-        const errBody = await res.text().catch(() => '');
-        console.error(`[AI Client Error] ${endpoint} returned HTTP ${res.status}:`, errBody.slice(0, 300));
+        console.error(`[AI Client Error] ${endpoint} returned HTTP ${res.status}:`, rawText.slice(0, 300));
         if (res.status !== 404) {
           return null;
         }
