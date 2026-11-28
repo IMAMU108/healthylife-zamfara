@@ -16,7 +16,9 @@ export interface AIMessage {
   liked?: boolean;
   disliked?: boolean;
   provider?: string;
+  providerId?: 'meta' | 'gemini' | 'local';
   model?: string;
+  isLive?: boolean;
 }
 
 export interface AIChatSession {

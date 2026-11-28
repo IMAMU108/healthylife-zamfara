@@ -1,5 +1,5 @@
 import { Handler } from "@netlify/functions";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 
 const ZAMFARA_HEALTH_SYSTEM_INSTRUCTION = `You are HealthyLife AI, an intelligent, compassionate, and highly knowledgeable healthcare assistant for HealthyLife Zamfara in Northern Nigeria.
 
@@ -248,7 +248,7 @@ export const handler: Handler = async (event) => {
           }
         ];
 
-        const geminiModels = ['gemini-4-hydrogen', 'gemini-2.5-flash'];
+        const geminiModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
         for (const m of geminiModels) {
           try {
             const response = await ai.models.generateContent({
@@ -256,6 +256,9 @@ export const handler: Handler = async (event) => {
               contents: formattedContents,
               config: {
                 systemInstruction: ZAMFARA_HEALTH_SYSTEM_INSTRUCTION,
+                ...(m === 'gemini-4-hydrogen'
+                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                  : {}),
               }
             });
 

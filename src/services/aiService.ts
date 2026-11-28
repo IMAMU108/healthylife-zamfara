@@ -149,7 +149,7 @@ async function callServerAIAssistant(
           language,
           provider: providerPreference
         }),
-        signal: AbortSignal.timeout(30000)
+        signal: AbortSignal.timeout(45000)
       });
 
       if (res.ok) {
@@ -160,14 +160,23 @@ async function callServerAIAssistant(
             reply: parsed.reply,
             suggestions: data.suggestions && data.suggestions.length > 0 ? data.suggestions.slice(0, 3) : parsed.suggestions,
             provider: data.provider || 'meta',
-            providerName: data.providerName || (data.provider === 'gemini' ? 'Google Gemini' : 'Meta AI (Meta Llama)'),
+            providerName: data.providerName || (data.provider === 'gemini' ? 'Google Gemini' : data.provider === 'local' ? 'Offline Knowledge Base' : 'Meta AI (Meta Llama)'),
             model: data.model || 'meta-llama/Llama-3.3-70B-Instruct',
             isLive: data.isLive !== false
           };
         }
+      } else if (endpoint === '/api/ai/chat') {
+        const errBody = await res.text().catch(() => '');
+        console.error(`[AI Client Error] ${endpoint} returned HTTP ${res.status}:`, errBody.slice(0, 300));
+        if (res.status !== 404) {
+          return null;
+        }
       }
-    } catch {
-      // Continue to next endpoint or return null
+    } catch (err: any) {
+      if (endpoint === '/api/ai/chat') {
+        console.error(`[AI Client Error] Failed to reach ${endpoint}:`, err?.message || err);
+        return null;
+      }
     }
   }
 

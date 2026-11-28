@@ -38,12 +38,12 @@ import {
   setActiveSessionId,
   createNewChatSession,
   deleteChatSession,
-  exportSessionAsTranscript,
   checkServerAIStatus,
   getPreferredProvider,
   setPreferredProvider,
   AIStatus
 } from '../services/aiService';
+import { exportConsultationAsPdf } from '../utils/exportConsultationPdf';
 
 interface AIHealthAssistantProps {
   language?: string;
@@ -126,7 +126,9 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
   const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const chatContainerRef = useRef<HTMLDivElement>(null);
+  const hasMountedRef = useRef(false);
+  const shouldAutoScrollRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // Synchronize language prop
@@ -160,10 +162,20 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
     );
   };
 
-  // Scroll to bottom when messages update
+  // Scroll only the inner chat container after a new message is sent or received (skip initial mount)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isLoading]);
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    if (!shouldAutoScrollRef.current || !chatContainerRef.current) {
+      return;
+    }
+    chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    if (!isLoading) {
+      shouldAutoScrollRef.current = false;
+    }
+  }, [messages.length, isLoading]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -177,7 +189,7 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
     setActiveIdState(newSession.id);
     setActiveSessionId(newSession.id);
     setIsSidebarOpen(false);
-    if (inputRef.current) inputRef.current.focus();
+    inputRef.current?.focus({ preventScroll: true });
   };
 
   const handleSelectSession = (id: string) => {
@@ -203,20 +215,19 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
       showToast(lang === 'ha' ? 'Babu sakonnin da za a sauke.' : 'No messages in this session to export.');
       return;
     }
-    const transcript = exportSessionAsTranscript(activeSession);
-    const blob = new Blob([transcript], { type: 'text/markdown;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `HealthyLife-AI-Transcript-${Date.now()}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast(lang === 'ha' ? 'An sauke takardar tattaunawa.' : 'Consultation transcript downloaded.');
+    try {
+      exportConsultationAsPdf(activeSession, lang);
+      showToast(lang === 'ha' ? 'An sauke rahoton PDF na tattaunawa.' : 'PDF consultation report downloaded.');
+    } catch (err) {
+      console.error('Failed to export PDF consultation report:', err);
+      showToast(lang === 'ha' ? 'An kasa sauke rahoton PDF.' : 'Could not generate PDF report.');
+    }
   };
 
   const handleSendMessage = async (customPrompt?: string) => {
     const textToSend = (customPrompt || inputPrompt).trim();
     if (!textToSend || isLoading) return;
+    shouldAutoScrollRef.current = true;
 
     const userMessage: AIMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -270,11 +281,14 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
         timestamp: new Date().toISOString(),
         suggestions: response.suggestions,
         provider: response.providerName,
-        model: response.model
+        providerId: response.provider,
+        model: response.model,
+        isLive: response.isLive
       };
 
       const finalMessages = [...updatedMessages, assistantMessage];
       const finalSessions = newSessions.map(s => s.id === activeSessionId ? { ...s, messages: finalMessages } : s);
+      shouldAutoScrollRef.current = true;
       setSessions(finalSessions);
       saveChatSessions(finalSessions);
     } catch (err: any) {
@@ -286,10 +300,13 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
           ? "An samu matsala wajen samun amsa daga AI. Da fatan za a sake gwadawa ko duba asibiti mafi kusa idan akwai gaggawa."
           : "An unexpected network error occurred while communicating with the AI service. Please try again, or consult your nearest healthcare facility for medical guidance.",
         timestamp: new Date().toISOString(),
-        provider: 'System Notice'
+        provider: 'System Notice',
+        providerId: 'local',
+        isLive: false
       };
       const finalMessages = [...updatedMessages, errorMessage];
       const finalSessions = newSessions.map(s => s.id === activeSessionId ? { ...s, messages: finalMessages } : s);
+      shouldAutoScrollRef.current = true;
       setSessions(finalSessions);
       saveChatSessions(finalSessions);
     } finally {
@@ -432,10 +449,10 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${isCheckingStatus ? 'animate-spin text-teal-400' : ''}`} />
             </button>
 
-            {/* Export Session */}
+            {/* Export Session as PDF Report */}
             <button
               onClick={handleExportTranscript}
-              title={lang === 'ha' ? 'Sauke Takardar Tattaunawa' : 'Export Consultation Transcript'}
+              title={lang === 'ha' ? 'Sauke Rahoton PDF na Tattaunawa' : 'Export Consultation Report (PDF)'}
               className="p-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl border border-slate-800 transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
@@ -609,7 +626,7 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
           </div>
 
           {/* Messages Body */}
-          <div className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-6 max-h-[520px]">
+          <div ref={chatContainerRef} className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-6 max-h-[520px]">
             {messages.length === 0 ? (
               /* Empty State with Template Prompt Cards */
               <div className="space-y-6 py-6 animate-in fade-in duration-300">
@@ -685,12 +702,46 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
                       {/* Footer Actions (Provider tag, copy, feedback, suggestions) */}
                       {!isUser && (
                         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
-                          {/* Technology Badge */}
+                          {/* Technology / Source Badge (Live vs. Offline) */}
                           <div className="flex items-center gap-1.5">
-                            <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-[10px] text-slate-600 dark:text-slate-300 flex items-center gap-1">
-                              <Sparkles className="w-2.5 h-2.5 text-teal-500" />
-                              <span>{msg.provider || 'Meta AI (Meta Llama)'}</span>
-                            </span>
+                            {(() => {
+                              const isOffline =
+                                msg.isLive === false ||
+                                msg.providerId === 'local' ||
+                                (msg.provider || '').toLowerCase().includes('offline');
+                              const isGemini =
+                                msg.providerId === 'gemini' ||
+                                (msg.provider || '').toLowerCase().includes('gemini');
+                              const sourceLabel = isOffline
+                                ? lang === 'ha'
+                                  ? 'Tushen Ilimin Gida'
+                                  : 'Offline Knowledge Base'
+                                : isGemini
+                                ? lang === 'ha'
+                                  ? 'Gemini AI Kai Tsaye'
+                                  : 'Live Gemini AI'
+                                : lang === 'ha'
+                                ? 'Meta AI Kai Tsaye'
+                                : 'Live Meta AI';
+
+                              return (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md border font-bold text-[10px] flex items-center gap-1.5 ${
+                                    isOffline
+                                      ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300'
+                                      : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      isOffline ? 'bg-amber-500' : 'bg-emerald-500'
+                                    }`}
+                                  />
+                                  <Sparkles className={`w-2.5 h-2.5 ${isOffline ? 'text-amber-500' : 'text-teal-500'}`} />
+                                  <span>{sourceLabel}</span>
+                                </span>
+                              );
+                            })()}
                             {msg.model && (
                               <span className="text-[10px] text-slate-400 hidden sm:inline">
                                 ({msg.model})
@@ -794,7 +845,6 @@ export const AIHealthAssistant: React.FC<AIHealthAssistantProps> = ({
               </motion.div>
             )}
 
-            <div ref={messagesEndRef} />
           </div>
 
           {/* Chat Canvas Input Box */}

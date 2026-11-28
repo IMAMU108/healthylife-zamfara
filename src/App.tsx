@@ -78,6 +78,7 @@ import ArticleDetailsView from './components/ArticleDetailsView';
 import AIHealthAssistant from './components/AIHealthAssistant';
 import TunaniView from './components/TunaniView';
 import ZumunciView from './components/ZumunciView';
+import { ScrollManager } from './components/ScrollManager';
 
 interface ProtectedRouteProps {
   isAuthenticated: boolean;
@@ -230,6 +231,7 @@ export default function App() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [openNavDropdown, setOpenNavDropdown] = useState<'care' | 'find' | null>(null);
   const desktopNavRef = React.useRef<HTMLElement>(null);
+  const mainScrollRef = React.useRef<HTMLElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -2994,7 +2996,13 @@ export default function App() {
   );
 
   return (
-    <Routes>
+    <>
+      <ScrollManager
+        activeView={view}
+        scrollContainerRef={mainScrollRef}
+        isLoading={isViewLoading}
+      />
+      <Routes>
       {/* 1. Dedicated Admin Login Page */}
       <Route
         path="/admin"
@@ -3521,7 +3529,7 @@ export default function App() {
       </header>
 
       {/* 2. Main Content Body Area */}
-      <main className="flex-1 overflow-x-hidden pt-20">
+      <main ref={mainScrollRef} className="flex-1 overflow-x-hidden pt-20">
         <AnimatePresence mode="wait">
           {isViewLoading ? (
             <motion.div
@@ -4829,5 +4837,6 @@ export default function App() {
         }
       />
     </Routes>
+    </>
   );
 }

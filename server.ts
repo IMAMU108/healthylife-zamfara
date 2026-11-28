@@ -1,12 +1,12 @@
 import "dotenv/config";
 import express from "express";
 import path from "path";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 
 const ZAMFARA_HEALTH_SYSTEM_INSTRUCTION = `You are HealthyLife AI, an intelligent, compassionate, and highly knowledgeable healthcare assistant for HealthyLife Zamfara in Northern Nigeria.
 
 YOUR MISSION & EXPERTISE:
-You provide public health education, preventive wellness guidance, and navigation of local healthcare resources in Zamfara State. You are trained to support both English and Hausa languages.
+You provide thorough, compassionate public health education, symptom education, preventive wellness guidance, and navigation of local healthcare resources in Zamfara State across any general health, wellness, or medical literacy topic. You support both English and Hausa languages fluently.
 
 AREAS OF SPECIALIZATION:
 1. Endemic Disease Prevention & Care: Malaria (Plasmodium falciparum), Cholera, Typhoid fever, Meningitis, Seasonal Harmattan respiratory conditions, and Waterborne illnesses.
@@ -129,55 +129,80 @@ function parseAIOutput(rawText: string, prompt: string, language: string = 'en')
 }
 
 export const app = express();
+app.use((req, _res, next) => {
+  if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
+    (req as any)._body = true;
+  }
+  next();
+});
 app.use(express.json());
 
 // Helper to read current configurations
 let runtimeAdminPin: string | null = null;
 
-  const getAdminEmail = () => {
-    return process.env.ADMIN_EMAIL || 'zainabsmuhammad5@gmail.com';
-  };
+const getAdminEmail = () => {
+  return process.env.ADMIN_EMAIL || 'zainabsmuhammad5@gmail.com';
+};
 
-  const getAdminPin = () => {
-    if (runtimeAdminPin) {
-      return runtimeAdminPin;
-    }
-    return process.env.ADMIN_PIN || '2026';
-  };
+const getAdminPin = () => {
+  if (runtimeAdminPin) {
+    return runtimeAdminPin;
+  }
+  return process.env.ADMIN_PIN || '2026';
+};
 
-  const saveAdminPin = (newPin: string) => {
-    runtimeAdminPin = newPin;
-  };
+const saveAdminPin = (newPin: string) => {
+  runtimeAdminPin = newPin;
+};
 
-  // -------------------------------------------------------------
-  // AI ASSISTANT ENDPOINTS (META AI PRIMARY + GEMINI FALLBACK)
-  // -------------------------------------------------------------
+const resolveGeminiApiKey = () => {
+  const key = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+  if (/^(MY_API_KEY|MY_GEMINI_API_KEY|YOUR_API_KEY|YOUR_GEMINI_API_KEY|REPLACE_ME|NONE|NULL)$/i.test(key)) {
+    return '';
+  }
+  return key;
+};
 
-  app.get("/api/ai/status", (req, res) => {
-    const rawMetaKey = process.env.META_API_KEY || process.env.LLAMA_API_KEY || '';
-    const resolvedMeta = resolveMetaInferenceConfig(rawMetaKey, process.env.META_API_URL, process.env.META_MODEL);
-    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+// -------------------------------------------------------------
+// AI ASSISTANT ENDPOINTS (META AI PRIMARY + GEMINI FALLBACK)
+// -------------------------------------------------------------
 
-    res.json({
-      metaConfigured: resolvedMeta.key.length > 0,
-      geminiConfigured: geminiKey.length > 0,
-      activePrimaryProvider: resolvedMeta.key.length > 0 ? 'Meta AI (Meta Llama)' : (geminiKey.length > 0 ? 'Google Gemini' : 'Offline Knowledge Engine'),
-      defaultModel: resolvedMeta.model,
-      version: '4.0.0-meta-ai'
-    });
+app.get("/api/ai/status", (_req, res) => {
+  const rawMetaKey = process.env.META_API_KEY || process.env.LLAMA_API_KEY || '';
+  const resolvedMeta = resolveMetaInferenceConfig(rawMetaKey, process.env.META_API_URL, process.env.META_MODEL);
+  const geminiKey = resolveGeminiApiKey();
+
+  res.json({
+    metaConfigured: resolvedMeta.key.length > 0,
+    geminiConfigured: geminiKey.length > 0,
+    activePrimaryProvider: resolvedMeta.key.length > 0 ? 'Meta AI (Meta Llama)' : (geminiKey.length > 0 ? 'Google Gemini' : 'Offline Knowledge Engine'),
+    defaultModel: resolvedMeta.key.length > 0 ? resolvedMeta.model : (geminiKey.length > 0 ? 'gemini-4-hydrogen' : 'zamfara-offline-v4'),
+    version: '4.1.0-gemini-vercel'
   });
+});
 
   app.post("/api/ai/chat", async (req, res) => {
     try {
-      const { prompt, history = [], language = 'en', provider = 'auto' } = req.body;
+      const { prompt, history = [], language = 'en', provider = 'auto' } = req.body || {};
 
       if (!prompt || typeof prompt !== 'string' || prompt.trim().length === 0) {
         return res.status(400).json({ error: "Prompt is required." });
       }
 
+      const trimmedPrompt = prompt.trim();
       const rawMetaKey = process.env.META_API_KEY || process.env.LLAMA_API_KEY || '';
       const resolvedMeta = resolveMetaInferenceConfig(rawMetaKey, process.env.META_API_URL, process.env.META_MODEL);
-      const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+      const geminiKey = resolveGeminiApiKey();
+
+      // Avoid duplicating the current prompt if the client already appended it to history
+      const rawHistory = Array.isArray(history) ? history : [];
+      const priorHistory =
+        rawHistory.length > 0 &&
+        rawHistory[rawHistory.length - 1]?.role === 'user' &&
+        String(rawHistory[rawHistory.length - 1]?.content || '').trim() === trimmedPrompt
+          ? rawHistory.slice(0, -1)
+          : rawHistory;
+      const recentHistory = priorHistory.slice(-8);
 
       // 1. ATTEMPT META AI (META LLAMA) IF CONFIGURED OR EXPLICITLY REQUESTED
       if ((provider === 'meta' || provider === 'auto') && resolvedMeta.key) {
@@ -189,9 +214,8 @@ let runtimeAdminPin: string | null = null;
             }
           ];
 
-          const recentHistory = Array.isArray(history) ? history.slice(-8) : [];
           for (const msg of recentHistory) {
-            if (msg && msg.role && msg.content) {
+            if (msg && msg.role && typeof msg.content === 'string' && msg.content.trim().length > 0) {
               formattedMessages.push({
                 role: msg.role === 'user' ? 'user' : 'assistant',
                 content: msg.content
@@ -200,8 +224,8 @@ let runtimeAdminPin: string | null = null;
           }
 
           const langPrompt = language === 'ha'
-            ? `${prompt}\n[IMPORTANT: Answer fluently in Hausa language with Hausa SUGGESTIONS]`
-            : prompt;
+            ? `${trimmedPrompt}\n[IMPORTANT: Answer thoroughly and fluently in Hausa language with Hausa SUGGESTIONS]`
+            : trimmedPrompt;
 
           formattedMessages.push({
             role: 'user',
@@ -229,7 +253,7 @@ let runtimeAdminPin: string | null = null;
             const data = await metaResponse.json();
             const rawContent = data.choices?.[0]?.message?.content || '';
             if (rawContent.trim().length > 0) {
-              const parsed = parseAIOutput(rawContent, prompt, language);
+              const parsed = parseAIOutput(rawContent, trimmedPrompt, language);
               return res.json({
                 reply: parsed.reply,
                 suggestions: parsed.suggestions,
@@ -239,15 +263,17 @@ let runtimeAdminPin: string | null = null;
                 isLive: true
               });
             }
+            console.error("[Meta AI Error]: Upstream returned empty message content.", { model: resolvedMeta.model });
           } else {
-            console.warn(`[Meta AI Notice]: Upstream returned HTTP ${metaResponse.status}. Attempting resilient backup provider.`);
+            const errorBody = await metaResponse.text().catch(() => '');
+            console.error(`[Meta AI Error]: Upstream HTTP ${metaResponse.status}`, errorBody.slice(0, 500));
           }
         } catch (metaErr: any) {
-          console.warn("[Meta AI Notice]: Connection error:", metaErr?.message || metaErr);
+          console.error("[Meta AI Error]: Request failed:", metaErr?.message || metaErr);
         }
       }
 
-      // 2. ATTEMPT GEMINI AS RELIABLE LIVE FALLBACK
+      // 2. ATTEMPT GEMINI AS RELIABLE LIVE PROVIDER / FALLBACK
       if ((provider === 'gemini' || provider === 'auto' || provider === 'meta') && geminiKey) {
         try {
           const ai = new GoogleGenAI({
@@ -258,28 +284,32 @@ let runtimeAdminPin: string | null = null;
               },
             },
           });
-          const recentHistory = Array.isArray(history) ? history.slice(-8) : [];
-          const formattedContents = [];
 
+          const formattedContents: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
           for (const msg of recentHistory) {
-            if (msg && msg.role && msg.content) {
+            if (msg && msg.role && typeof msg.content === 'string' && msg.content.trim().length > 0) {
+              const role = msg.role === 'user' ? 'user' : 'model';
+              // Gemini expects conversation history to start with a user turn
+              if (formattedContents.length === 0 && role === 'model') {
+                continue;
+              }
               formattedContents.push({
-                role: msg.role === 'user' ? 'user' : 'model',
+                role,
                 parts: [{ text: msg.content }]
               });
             }
           }
 
           const langPrompt = language === 'ha'
-            ? `${prompt}\n[IMPORTANT: Answer fluently in Hausa language with Hausa SUGGESTIONS]`
-            : prompt;
+            ? `${trimmedPrompt}\n[IMPORTANT: Answer thoroughly and fluently in Hausa language with Hausa SUGGESTIONS]`
+            : trimmedPrompt;
 
           formattedContents.push({
             role: 'user',
             parts: [{ text: langPrompt }]
           });
 
-          const geminiModels = ['gemini-4-hydrogen', 'gemini-2.5-flash'];
+          const geminiModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
           for (const m of geminiModels) {
             try {
               const response = await ai.models.generateContent({
@@ -287,12 +317,15 @@ let runtimeAdminPin: string | null = null;
                 contents: formattedContents,
                 config: {
                   systemInstruction: ZAMFARA_HEALTH_SYSTEM_INSTRUCTION,
+                  ...(m === 'gemini-4-hydrogen'
+                    ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                    : {}),
                 }
               });
 
               const rawText = response.text || '';
               if (rawText.trim().length > 0) {
-                const parsed = parseAIOutput(rawText, prompt, language);
+                const parsed = parseAIOutput(rawText, trimmedPrompt, language);
                 return res.json({
                   reply: parsed.reply,
                   suggestions: parsed.suggestions,
@@ -302,33 +335,36 @@ let runtimeAdminPin: string | null = null;
                   isLive: true
                 });
               }
-            } catch (err) {
-              // Try next gemini model
+              console.error(`[Gemini Error] (${m}): Model returned empty text response.`);
+            } catch (err: any) {
+              console.error(`[Gemini Error] (${m}):`, err?.status || '', err?.message || err);
             }
           }
         } catch (geminiErr: any) {
-          console.warn("Gemini server invocation error:", geminiErr?.message || geminiErr);
+          console.error("[Gemini Error]: Client initialization or request failed:", geminiErr?.message || geminiErr);
         }
+      } else if (!resolvedMeta.key && !geminiKey) {
+        console.error("[AI Chat Notice]: Neither META_API_KEY nor GEMINI_API_KEY is configured in environment variables. Serving offline Zamfara health knowledge base.");
       }
 
       // 3. GROUNDED LOCAL FALLBACK (Always succeeds with accurate localized medical advice)
-      const localResult = generateLocalHealthResponse(prompt, language);
+      const localResult = generateLocalHealthResponse(trimmedPrompt, language);
       return res.json({
         reply: localResult.reply,
         suggestions: localResult.suggestions,
         provider: 'local',
-        providerName: 'Offline Public Health Base',
+        providerName: 'Offline Knowledge Base',
         model: 'zamfara-offline-v4',
         isLive: false
       });
     } catch (globalErr: any) {
-      console.error("Critical AI chat handler error:", globalErr);
+      console.error("[AI Chat Critical Error]:", globalErr?.message || globalErr);
       const fallback = generateLocalHealthResponse(req.body?.prompt || '', req.body?.language || 'en');
       return res.json({
         reply: fallback.reply,
         suggestions: fallback.suggestions,
         provider: 'local',
-        providerName: 'Offline Public Health Base',
+        providerName: 'Offline Knowledge Base',
         model: 'zamfara-offline-v4',
         isLive: false
       });
@@ -386,6 +422,10 @@ let runtimeAdminPin: string | null = null;
     }
 
     return res.status(400).json({ error: "Invalid request. Please try again." });
+  });
+
+  app.use("/api", (req, res) => {
+    res.status(404).json({ error: `API route not found: ${req.method} ${req.originalUrl}` });
   });
 
 async function startServer() {
