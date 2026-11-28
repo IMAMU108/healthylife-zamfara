@@ -22,6 +22,25 @@
    - Frictionless family care circles using 6-character invite codes (includes demo circle `ZAM202`).
    - Supports daily mood/wellness check-ins, shared medication and hydration reminders, and bilingual Hausa stories with family reflection prompts.
 
+4. **Health Library:** Health articles, education, disease prevention, nutrition, and wellness resources.
+
+5. **Hospital Directory:** Healthcare facilities across Zamfara State, organised by LGAs.
+
+6. **Emergency Hub:** Emergency guidance, referrals, and 112 information.
+
+7. **First Aid:** Practical first-aid guides and emergency instructions.
+
+8. **Medicines:** Medicine information and responsible-use guidance.
+
+9. **Health Campaigns:** Community health awareness and disease prevention.
+
+10. **BMI Tracker:** Body Mass Index calculation and health interpretation.
+
+11. **Bilingual Support:** Seamless English and Hausa language switching
+
+12. **Light & Dark Mode:** Eye-friendly themes with saved appearance preferences.
+13. **Accessibility:** Offline support, mobile responsiveness, low-bandwidth optimisation, and zero-login access.
+
 ---
 
 ## Tech Stack
